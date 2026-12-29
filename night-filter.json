@@ -1,0 +1,27 @@
+{
+    "screens":  {
+                    "\\\\.\\DISPLAY1":  {
+                                            "Red":  100,
+                                            "On":  true,
+                                            "Green":  100,
+                                            "Intensity":  100,
+                                            "Blue":  100
+                                        },
+                    "\\\\.\\DISPLAY2":  {
+                                            "Red":  60,
+                                            "On":  true,
+                                            "Green":  60,
+                                            "Intensity":  100,
+                                            "Blue":  60
+                                        },
+                    "\\\\.\\DISPLAY5":  {
+                                            "Red":  60,
+                                            "On":  true,
+                                            "Green":  60,
+                                            "Intensity":  100,
+                                            "Blue":  60
+                                        }
+                },
+    "all":  true,
+    "auto":  false
+}
