@@ -61,6 +61,13 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $form = New-Object Windows.Forms.Form
 $form.Text = "Myssa Night Filter"
+$metaFile = Join-Path $PSScriptRoot "app.json"
+$appName = "Myssa Night Filter"
+if (Test-Path $metaFile) {
+    $meta = Get-Content $metaFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $appName = $meta.name
+    $form.Text = "$appName v$($meta.version)"
+}
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedSingle"
 $form.MaximizeBox = $false
@@ -185,7 +192,22 @@ $file = Join-Path $PSScriptRoot "night-filter.json"
 $state = @{}
 foreach ($d in $list) { $state[$d] = @{ On = $false; Intensity = 100; Red = 75; Green = 64; Blue = 52 } }
 $auto = New-Object Windows.Forms.CheckBox
-$auto.Text = "Only from 18:00 to 06:00"
+$auto.Text = "Only during these hours"
+
+# Time pickers in 15-minute steps
+function New-TimeBox($default) {
+    $box = New-Object Windows.Forms.ComboBox
+    $box.DropDownStyle = "DropDownList"
+    $box.FlatStyle = "Flat"
+    $box.BackColor = [Drawing.Color]::FromArgb(55, 55, 55)
+    $box.ForeColor = [Drawing.Color]::White
+    $box.Width = 80
+    foreach ($h in 0..23) { foreach ($min in 0, 15, 30, 45) { [void]$box.Items.Add(("{0:00}:{1:00}" -f $h, $min)) } }
+    $box.SelectedItem = $default
+    return $box
+}
+$from = New-TimeBox "18:00"
+$to = New-TimeBox "06:00"
 $both = New-Object Windows.Forms.CheckBox
 $both.Text = "Change all external screens"
 
@@ -198,16 +220,22 @@ if (Test-Path $file) {
             }
         }
         $auto.Checked = $saved.auto
+        if ($saved.from) { $from.SelectedItem = $saved.from }
+        if ($saved.to) { $to.SelectedItem = $saved.to }
         $both.Checked = $saved.all
     } catch { }
 }
 
-function Save-State { @{ auto = $auto.Checked; all = $both.Checked; screens = $state } | ConvertTo-Json -Depth 4 | Set-Content $file }
+function Save-State { @{ auto = $auto.Checked; from = $from.SelectedItem; to = $to.SelectedItem; all = $both.Checked; screens = $state } | ConvertTo-Json -Depth 4 | Set-Content $file }
 
 function Set-Screen($d) {
     $s = $state[$d]
-    $hour = (Get-Date).Hour
-    $active = $s.On -and (-not $auto.Checked -or $hour -ge 18 -or $hour -lt 6)
+    $now = Get-Date -Format "HH:mm"
+    $start = $from.SelectedItem
+    $end = $to.SelectedItem
+    # A range such as 18:00 to 06:00 runs past midnight; equal times mean all day
+    $inRange = if ($start -lt $end) { $now -ge $start -and $now -lt $end } else { $now -ge $start -or $now -lt $end }
+    $active = $s.On -and (-not $auto.Checked -or $inRange)
     $k = if ($active) { $s.Intensity / 100 } else { 0 }
     $rgb = foreach ($c in "Red", "Green", "Blue") { 1 - (1 - $s[$c] / 100) * $k }
     [void][Gamma]::Apply($d, $rgb[0], $rgb[1], $rgb[2])
@@ -284,11 +312,29 @@ Add-Button "All off" {
 Add-Button "Exit" { $script:exiting = $true; $form.Close() }
 
 foreach ($box in $both, $auto) { $box.AutoSize = $true; $panel.Controls.Add($box); $panel.SetColumnSpan($box, 2) }
+
+$times = New-Object Windows.Forms.FlowLayoutPanel
+$times.AutoSize = $true
+$times.WrapContents = $false
+foreach ($item in @("From", $from), @("To", $to)) {
+    $label = New-Object Windows.Forms.Label
+    $label.Text = $item[0]
+    $label.AutoSize = $true
+    $label.Margin = New-Object Windows.Forms.Padding(3, 7, 3, 0)
+    $times.Controls.Add($label)
+    $times.Controls.Add($item[1])
+    $item[1].Add_SelectedIndexChanged({
+        foreach ($d in $list) { if ($state[$d].On) { Set-Screen $d } }
+        Save-State
+    })
+}
+$panel.Controls.Add($times)
+$panel.SetColumnSpan($times, 2)
 $both.Add_CheckedChanged({ Save-State })
 
 # Start with Windows: a per-user registry entry, no admin rights needed
 $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-$launcher = Join-Path $PSScriptRoot "Myssa Night Filter.exe"
+$launcher = Join-Path $PSScriptRoot "$appName.exe"
 $boot = New-Object Windows.Forms.CheckBox
 $boot.Text = "Start with Windows (in the tray)"
 $boot.AutoSize = $true
@@ -339,6 +385,52 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 30000
 $timer.Add_Tick({ foreach ($d in $list) { if ($state[$d].On) { Set-Screen $d } } })
 $timer.Start()
+
+# The built-in tick marks are always dark, so hide them and draw white ones
+foreach ($t in @($sliders.Values) + $master) {
+    $t.TickStyle = "None"
+    $t.Height = 28
+    $t.Margin = New-Object Windows.Forms.Padding(0, 4, 0, 12)
+}
+$panel.Add_Paint({
+    param($source, $e)
+    foreach ($t in @($sliders.Values) + $master) {
+        $steps = ($t.Maximum - $t.Minimum) / $t.TickFrequency
+        for ($i = 0; $i -le $steps; $i++) {
+            $x = $t.Left + 13 + [int](($t.Width - 27) * $i / $steps)
+            $e.Graphics.FillRectangle([Drawing.Brushes]::White, $x, $t.Bottom + 2, 1, 4)
+        }
+    }
+})
+
+# Footer: version, company, website and license
+function Add-Footer($text, $target) {
+    $label = New-Object Windows.Forms.LinkLabel
+    $label.Text = $text
+    $label.AutoSize = $true
+    $label.LinkColor = [Drawing.Color]::FromArgb(110, 180, 255)
+    $label.ActiveLinkColor = [Drawing.Color]::White
+    if ($target) {
+        $label.Tag = $target
+        $label.Add_LinkClicked({ Start-Process $this.Tag })
+    } else {
+        $label.LinkArea = New-Object Windows.Forms.LinkArea(0, 0)
+    }
+    $label.Anchor = "None"    # centre it across both columns
+    $panel.Controls.Add($label)
+    $panel.SetColumnSpan($label, 2)
+}
+# Space between the last checkbox and the footer
+$gap = New-Object Windows.Forms.Panel
+$gap.Size = New-Object Drawing.Size(1, 14)
+$panel.Controls.Add($gap)
+$panel.SetColumnSpan($gap, 2)
+if ($meta) {
+    Add-Footer "Version $($meta.version)  |  $([char]0x00A9) 2026 $($meta.company)" $null
+    if ($meta.website) { Add-Footer ($meta.website -replace '^https?://', '') $meta.website }
+}
+$license = Join-Path $PSScriptRoot "LICENSE.txt"
+if (Test-Path $license) { Add-Footer $(if ($meta.license) { "$($meta.license) License" } else { "License" }) $license }
 
 # Dark theme
 $accent = [Drawing.Color]::FromArgb(0, 95, 170)
