@@ -8,18 +8,18 @@
                                             "Blue":  100
                                         },
                     "\\\\.\\DISPLAY2":  {
-                                            "Red":  60,
+                                            "Red":  87,
                                             "On":  true,
-                                            "Green":  60,
+                                            "Green":  87,
                                             "Intensity":  100,
-                                            "Blue":  60
+                                            "Blue":  87
                                         },
                     "\\\\.\\DISPLAY5":  {
-                                            "Red":  60,
+                                            "Red":  87,
                                             "On":  true,
-                                            "Green":  60,
+                                            "Green":  87,
                                             "Intensity":  100,
-                                            "Blue":  60
+                                            "Blue":  87
                                         }
                 },
     "all":  true,
