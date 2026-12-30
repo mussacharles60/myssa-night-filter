@@ -1,0 +1,10 @@
+{
+  "name": "Myssa Night Filter",
+  "version": "1.0.0",
+  "description": "Dims and warms the colours of chosen screens",
+  "company": "Myssa Technologies Company Ltd",
+  "copyright": "Copyright (c) 2026 Myssa Technologies Company Ltd",
+  "website": "https://myssatech.com",
+  "license": "MIT",
+  "setupName": "MyssaNightFilter-Setup"
+}
