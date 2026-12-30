@@ -345,12 +345,27 @@ $accent = [Drawing.Color]::FromArgb(0, 95, 170)
 $grey = [Drawing.Color]::FromArgb(55, 55, 55)
 $form.BackColor = [Drawing.Color]::FromArgb(30, 30, 30)
 $form.ForeColor = [Drawing.Color]::White
+# Clip a control to a rounded rectangle; $r is the corner radius
+function Set-Round($control, $r) {
+    $d = $r * 2
+    $right = $control.Width - $d
+    $bottom = $control.Height - $d
+    $path = New-Object Drawing.Drawing2D.GraphicsPath
+    $path.AddArc(0, 0, $d, $d, 180, 90)
+    $path.AddArc($right, 0, $d, $d, 270, 90)
+    $path.AddArc($right, $bottom, $d, $d, 0, 90)
+    $path.AddArc(0, $bottom, $d, $d, 90, 90)
+    $path.CloseFigure()
+    $control.Region = New-Object Drawing.Region($path)
+}
+
 function Set-Dark($parent) {
     foreach ($c in $parent.Controls) {
         if ($c -is [Windows.Forms.Button]) {
             $c.FlatStyle = "Flat"
             $c.FlatAppearance.BorderSize = 0
             $c.BackColor = $grey
+            Set-Round $c 8
         }
         Set-Dark $c
     }
