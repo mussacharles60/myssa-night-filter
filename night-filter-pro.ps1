@@ -1,5 +1,9 @@
 param([switch]$Tray)
 
+# Own taskbar identity, so Windows shows the app icon instead of PowerShell's
+Add-Type -Name Shell -Namespace Win -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);'
+[void][Win.Shell]::SetCurrentProcessExplicitAppUserModelID("MyssaTech.NightFilter")
+
 # Allow only one running copy
 Add-Type -AssemblyName System.Windows.Forms
 $isNew = $false
@@ -226,7 +230,21 @@ if (Test-Path $file) {
     } catch { }
 }
 
-function Save-State { @{ auto = $auto.Checked; from = $from.SelectedItem; to = $to.SelectedItem; all = $both.Checked; screens = $state } | ConvertTo-Json -Depth 4 | Set-Content $file }
+$presets = [ordered]@{}
+if ($saved.presets) {
+    foreach ($p in $saved.presets.PSObject.Properties) { $presets[$p.Name] = $p.Value }
+}
+$script:pauseUntil = [datetime]::MinValue
+$hotkeyBox = New-Object Windows.Forms.CheckBox
+$hotkeyBox.Text = "Enable hotkeys"
+$hotkeyBox.AutoSize = $true
+$hotkeyBox.Checked = $saved.hotkeys -ne $false
+# Brighten, Dim, On/off (Windows key codes including Ctrl, Alt, Shift)
+$defaultKeys = 0x60021, 0x60022, 0x6004E
+$combos = @($defaultKeys)
+if ($saved.keys.Count -eq 3) { $combos = @($saved.keys | ForEach-Object { [int]$_ }) }
+
+function Save-State { @{ auto = $auto.Checked; from = $from.SelectedItem; to = $to.SelectedItem; all = $both.Checked; screens = $state; presets = $presets; hotkeys = $hotkeyBox.Checked; keys = $combos } | ConvertTo-Json -Depth 4 | Set-Content $file }
 
 function Set-Screen($d) {
     $s = $state[$d]
@@ -235,7 +253,7 @@ function Set-Screen($d) {
     $end = $to.SelectedItem
     # A range such as 18:00 to 06:00 runs past midnight; equal times mean all day
     $inRange = if ($start -lt $end) { $now -ge $start -and $now -lt $end } else { $now -ge $start -or $now -lt $end }
-    $active = $s.On -and (-not $auto.Checked -or $inRange)
+    $active = $s.On -and (-not $auto.Checked -or $inRange) -and (Get-Date) -ge $script:pauseUntil
     $k = if ($active) { $s.Intensity / 100 } else { 0 }
     $rgb = foreach ($c in "Red", "Green", "Blue") { 1 - (1 - $s[$c] / 100) * $k }
     [void][Gamma]::Apply($d, $rgb[0], $rgb[1], $rgb[2])
@@ -249,6 +267,7 @@ function Get-Targets {
 }
 
 function Update-Filter([bool]$on) {
+    $script:pauseUntil = [datetime]::MinValue    # a manual change ends a pause
     foreach ($d in Get-Targets) {
         $state[$d].On = $on
         foreach ($key in $sliders.Keys) { $state[$d][$key] = $sliders[$key].Value }
@@ -365,6 +384,14 @@ if (Test-Path $iconFile) {
 $notify.Visible = $true
 $menu = New-Object Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Open", $null, { $form.Show(); $form.WindowState = "Normal"; $form.Activate() })
+[void]$menu.Items.Add("Pause for 1 hour", $null, {
+    $script:pauseUntil = (Get-Date).AddHours(1)
+    foreach ($d in $list) { Set-Screen $d }
+})
+[void]$menu.Items.Add("Resume", $null, {
+    $script:pauseUntil = [datetime]::MinValue
+    foreach ($d in $list) { Set-Screen $d }
+})
 [void]$menu.Items.Add("Exit", $null, { $script:exiting = $true; $form.Close() })
 $notify.ContextMenuStrip = $menu
 
@@ -385,6 +412,152 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 30000
 $timer.Add_Tick({ foreach ($d in $list) { if ($state[$d].On) { Set-Screen $d } } })
 $timer.Start()
+
+$hotkeyRow = New-Object Windows.Forms.FlowLayoutPanel
+$hotkeyRow.AutoSize = $true
+$hotkeyRow.WrapContents = $false
+$hotkeyBox.Margin = New-Object Windows.Forms.Padding(3, 7, 12, 3)
+$change = New-Object Windows.Forms.Button
+$change.Text = "Change..."
+$change.Width = 80
+$change.Height = 30
+$change.Add_Click({ Show-HotkeyDialog })
+$hotkeyRow.Controls.Add($hotkeyBox)
+$hotkeyRow.Controls.Add($change)
+$keyList = New-Object Windows.Forms.Label
+$keyList.AutoSize = $true
+$keyList.Margin = New-Object Windows.Forms.Padding(8, 0, 0, 0)
+$hotkeyRow.Controls.Add($keyList)
+$panel.Controls.Add($hotkeyRow)
+$panel.SetColumnSpan($hotkeyRow, 2)
+
+function Format-Key([int]$value) {
+    $k = [Windows.Forms.Keys]$value
+    $parts = @()
+    if ($value -band 0x20000) { $parts += "Ctrl" }
+    if ($value -band 0x40000) { $parts += "Alt" }
+    if ($value -band 0x10000) { $parts += "Shift" }
+    $name = switch ($value -band 0xFFFF) {
+        0x21 { "Page Up" } 0x22 { "Page Down" }
+        default { ([Windows.Forms.Keys]$_).ToString() }
+    }
+    return ($parts + $name) -join " + "
+}
+
+function Show-KeyList {
+    $keyList.Text = "Brighten: $(Format-Key $combos[0])`r`nDim: $(Format-Key $combos[1])`r`nOn / off: $(Format-Key $combos[2])"
+}
+Show-KeyList
+
+function Show-HotkeyDialog {
+    foreach ($id in 1, 2, 3) { $keys.Remove($id) }    # so presses reach the boxes
+    $dlg = New-Object Windows.Forms.Form
+    $dlg.Text = "Hotkeys"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.StartPosition = "CenterParent"
+    $dlg.ClientSize = New-Object Drawing.Size(360, 200)
+    $dlg.BackColor = $form.BackColor
+    $dlg.ForeColor = $form.ForeColor
+    $hint = New-Object Windows.Forms.Label
+    $hint.Text = "Click a box, then press Ctrl, Alt or Shift plus a key."
+    $hint.SetBounds(20, 15, 330, 20)
+    $dlg.Controls.Add($hint)
+
+    $boxes = @()
+    $names = "Brighten", "Dim", "On / off"
+    for ($i = 0; $i -lt 3; $i++) {
+        $label = New-Object Windows.Forms.Label
+        $label.Text = $names[$i]
+        $label.SetBounds(20, (48 + $i * 34), 80, 20)
+        $box = New-Object Windows.Forms.TextBox
+        $box.ReadOnly = $true
+        $box.Tag = $i
+        $box.BackColor = $grey
+        $box.ForeColor = [Drawing.Color]::White
+        $box.Text = Format-Key $combos[$i]
+        $box.SetBounds(110, (45 + $i * 34), 230, 24)
+        $box.Add_KeyDown({
+            $_.SuppressKeyPress = $true
+            $code = [int]$_.KeyCode
+            # Ignore a modifier pressed alone, or a key without a modifier
+            if ($code -in 16, 17, 18 -or [int]$_.Modifiers -eq 0) { return }
+            $value = [int]$_.KeyData
+            if ($combos -contains $value) { return }    # already in use
+            $combos[$this.Tag] = $value
+            $this.Text = Format-Key $value
+            Save-State
+        })
+        $dlg.Controls.Add($label)
+        $dlg.Controls.Add($box)
+        $boxes += $box
+    }
+
+    $reset = New-Object Windows.Forms.Button
+    $reset.Text = "Defaults"
+    $reset.SetBounds(110, 155, 110, 30)
+    $reset.Add_Click({
+        for ($i = 0; $i -lt 3; $i++) { $combos[$i] = $defaultKeys[$i]; $boxes[$i].Text = Format-Key $combos[$i] }
+        Save-State
+    })
+    $done = New-Object Windows.Forms.Button
+    $done.Text = "Done"
+    $done.SetBounds(230, 155, 110, 30)
+    $done.Add_Click({ $dlg.Close() })
+    $dlg.Controls.Add($reset)
+    $dlg.Controls.Add($done)
+    Set-Dark $dlg
+    $dlg.ActiveControl = $done
+    [void]$dlg.ShowDialog($form)
+    $dlg.Dispose()
+    Show-KeyList
+    Set-Hotkeys
+}
+
+# Your own named presets
+$mine = New-Object Windows.Forms.FlowLayoutPanel
+$mine.AutoSize = $true
+$mine.WrapContents = $false
+$nameBox = New-Object Windows.Forms.ComboBox
+$nameBox.Width = 170
+$nameBox.FlatStyle = "Flat"
+$nameBox.BackColor = [Drawing.Color]::FromArgb(55, 55, 55)
+$nameBox.ForeColor = [Drawing.Color]::White
+$nameBox.Margin = New-Object Windows.Forms.Padding(3, 7, 3, 3)
+foreach ($n in $presets.Keys) { [void]$nameBox.Items.Add($n) }
+$mine.Controls.Add($nameBox)
+
+# Picking a saved preset applies it
+$nameBox.Add_SelectionChangeCommitted({
+    $p = $presets[[string]$nameBox.SelectedItem]
+    foreach ($key in $sliders.Keys) { $sliders[$key].Value = $p.$key }
+    Reset-Master
+    Update-Filter $true
+})
+
+foreach ($text in "Save", "Delete") {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $text
+    $b.Width = 68
+    $b.Height = 30
+    $mine.Controls.Add($b)
+    $b.Add_Click({
+        $n = $nameBox.Text.Trim()
+        if (-not $n) { return }
+        if ($this.Text -eq "Save") {
+            $presets[$n] = @{ Intensity = $sliders.Intensity.Value; Red = $sliders.Red.Value
+                              Green = $sliders.Green.Value; Blue = $sliders.Blue.Value }
+            if (-not $nameBox.Items.Contains($n)) { [void]$nameBox.Items.Add($n) }
+        } else {
+            $presets.Remove($n)
+            $nameBox.Items.Remove($n)
+            $nameBox.Text = ""
+        }
+        Save-State
+    })
+}
+Add-Row "My presets" $mine
 
 # The built-in tick marks are always dark, so hide them and draw white ones
 foreach ($t in @($sliders.Values) + $master) {
@@ -480,6 +653,67 @@ foreach ($d in $list) { if ($state[$d].On) { Set-Screen $d } }
 # so use that call up here and let the form appear normally
 Add-Type -Name User32 -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);'
 [void][Win.User32]::ShowWindow($form.Handle, 0)
+
+# Global hotkeys (Ctrl+Alt), applied to all external screens
+Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
+using System;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+
+public class HotKeys : NativeWindow {
+    public event Action<int> Pressed;
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
+    public HotKeys() { CreateHandle(new CreateParams()); }
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    public bool Add(int id, uint mods, uint key) { return RegisterHotKey(Handle, id, mods, key); }
+    public void Remove(int id) { UnregisterHotKey(Handle, id); }
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x312 && Pressed != null) Pressed((int)m.WParam);
+        base.WndProc(ref m);
+    }
+}
+"@
+
+$keys = New-Object HotKeys
+$keys.add_Pressed({
+    param($id)
+    $targets = @($list | Where-Object { $_ -ne $primary })
+    $anyOn = @($targets | Where-Object { $state[$_].On }).Count -gt 0
+    $script:pauseUntil = [datetime]::MinValue
+    foreach ($d in $targets) {
+        if ($id -eq 3) { $state[$d].On = -not $anyOn }
+        else {
+            $step = if ($id -eq 1) { 5 } else { -5 }
+            foreach ($c in "Red", "Green", "Blue") {
+                $state[$d][$c] = [Math]::Min(100, [Math]::Max(50, $state[$d][$c] + $step))
+            }
+            $state[$d].On = $true
+        }
+        Set-Screen $d
+    }
+    Show-Values
+    Save-State
+})
+# 1 = brighten, 2 = dim, 3 = on/off
+function Set-Hotkeys {
+    foreach ($id in 1, 2, 3) { $keys.Remove($id) }
+    if (-not $hotkeyBox.Checked) { return }
+    $failed = @()
+    for ($i = 0; $i -lt 3; $i++) {
+        $v = $combos[$i]
+        # Windows numbers the modifiers differently: Alt 1, Ctrl 2, Shift 4
+        $mods = 0
+        if ($v -band 0x40000) { $mods += 1 }
+        if ($v -band 0x20000) { $mods += 2 }
+        if ($v -band 0x10000) { $mods += 4 }
+        if (-not $keys.Add($i + 1, $mods, $v -band 0xFFFF)) { $failed += Format-Key $v }
+    }
+    if ($failed) {
+        $notify.ShowBalloonTip(5000, $appName, "Used by another app: $($failed -join ', ')", "Warning")
+    }
+}
+$hotkeyBox.Add_CheckedChanged({ Set-Hotkeys; Save-State })
+Set-Hotkeys
 
 $context = New-Object Windows.Forms.ApplicationContext
 $form.Add_FormClosed({ $context.ExitThread() })
