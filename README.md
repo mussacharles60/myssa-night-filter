@@ -60,6 +60,21 @@ Changing `name` also needs the text inside `night-filter-pro.ps1` updated.
 - **Start with Windows:** opens in the tray when you sign in.
 - **To tray** or **X:** keeps the app running. **Exit** quits and restores normal colours.
 
+## Hotkeys (external screens)
+
+| Keys | Action |
+|---|---|
+| Ctrl + Alt + Page Up | Brighten |
+| Ctrl + Alt + Page Down | Dim |
+| Ctrl + Alt + N | Filter on / off |
+
+Untick **Enable hotkeys** to turn them off. To change the keys (the table shows the defaults), click **Change...**, click a box and press the new combination.
+
+## Pause and presets
+
+- Right-click the tray icon for **Pause for 1 hour** or **Resume**.
+- To save a preset, type a name in **My presets** and click **Save**. Pick it from the list to apply it, or click **Delete** to remove it.
+
 ## Troubleshooting
 
 - **"Already running":** look for the tray icon, possibly under the **^** arrow.
