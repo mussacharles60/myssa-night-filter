@@ -50,7 +50,10 @@ Changing `name` also needs the text inside `night-filter-pro.ps1` updated.
 
 ## Using the app
 
+Pick a page from the left menu: **Filter, Displays, Schedule, Hotkeys, Settings, About**. The display buttons stay at the top.
+
 - **Display buttons:** choose which screen to adjust.
+- **Identify displays:** shows each screen's name on it for 3 seconds.
 - **Intensity:** strength of the filter.
 - **Red, Green, Blue:** filter colour. **All RGB** moves them together.
 - **Reading, Night, Dim only:** presets.
@@ -59,6 +62,10 @@ Changing `name` also needs the text inside `night-filter-pro.ps1` updated.
 - **Only during these hours:** runs the filter between the **From** and **To** times. Equal times mean all day.
 - **Start with Windows:** opens in the tray when you sign in.
 - **To tray** or **X:** keeps the app running. **Exit** quits and restores normal colours.
+
+## Theme
+
+On the **Settings** page choose **System**, **Light** or **Dark**.
 
 ## Hotkeys (external screens)
 
