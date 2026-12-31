@@ -82,6 +82,7 @@ $panel.ColumnCount = 2
 $panel.Location = New-Object Drawing.Point(24, 20)
 $form.Controls.Add($panel)
 
+$rows = @{}
 function Add-Row($text, $control) {
     $label = New-Object Windows.Forms.Label
     $label.Text = $text
@@ -92,6 +93,7 @@ function Add-Row($text, $control) {
     $control.Width = 330
     $control.Margin = New-Object Windows.Forms.Padding(0, 4, 0, 4)
     $panel.Controls.Add($control)
+    $rows[$control] = $label
 }
 
 $screens = New-Object Windows.Forms.FlowLayoutPanel
@@ -110,6 +112,43 @@ for ($i = 0; $i -lt $list.Count; $i++) {
     $screenButtons += $btn
 }
 Add-Row "Display" $screens
+
+# Show each display's name on that screen for 3 seconds
+$script:overlays = @()
+$hideTimer = New-Object Windows.Forms.Timer
+$hideTimer.Interval = 3000
+$hideTimer.Add_Tick({
+    $hideTimer.Stop()
+    foreach ($o in $script:overlays) { $o.Close(); $o.Dispose() }
+    $script:overlays = @()
+})
+$identify = New-Object Windows.Forms.Button
+$identify.Text = "Identify displays"
+$identify.Height = 30
+$identify.Add_Click({
+    if ($script:overlays) { return }
+    foreach ($screen in [Windows.Forms.Screen]::AllScreens) {
+        $o = New-Object Windows.Forms.Form
+        $o.FormBorderStyle = "None"
+        $o.ShowInTaskbar = $false
+        $o.TopMost = $true
+        $o.StartPosition = "Manual"
+        $o.Size = New-Object Drawing.Size(360, 170)
+        $o.Location = New-Object Drawing.Point(($screen.Bounds.Left + 40), ($screen.Bounds.Bottom - 250))
+        $o.BackColor = [Drawing.Color]::FromArgb(0, 95, 170)
+        $text = New-Object Windows.Forms.Label
+        $text.Dock = "Fill"
+        $text.TextAlign = "MiddleCenter"
+        $text.ForeColor = [Drawing.Color]::White
+        $text.Font = New-Object Drawing.Font("Segoe UI", 36, [Drawing.FontStyle]::Bold)
+        $text.Text = $screen.DeviceName.Replace('\\.\', '')
+        $o.Controls.Add($text)
+        $o.Show()
+        $script:overlays += $o
+    }
+    $hideTimer.Start()
+})
+Add-Row "" $identify
 
 Add-Type -Name Caps -Namespace Win -MemberDefinition '[DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int index);'
 
@@ -235,6 +274,7 @@ if ($saved.presets) {
     foreach ($p in $saved.presets.PSObject.Properties) { $presets[$p.Name] = $p.Value }
 }
 $script:pauseUntil = [datetime]::MinValue
+$script:themeMode = if ($saved.theme) { $saved.theme } else { "System" }
 $hotkeyBox = New-Object Windows.Forms.CheckBox
 $hotkeyBox.Text = "Enable hotkeys"
 $hotkeyBox.AutoSize = $true
@@ -244,7 +284,7 @@ $defaultKeys = 0x60021, 0x60022, 0x6004E
 $combos = @($defaultKeys)
 if ($saved.keys.Count -eq 3) { $combos = @($saved.keys | ForEach-Object { [int]$_ }) }
 
-function Save-State { @{ auto = $auto.Checked; from = $from.SelectedItem; to = $to.SelectedItem; all = $both.Checked; screens = $state; presets = $presets; hotkeys = $hotkeyBox.Checked; keys = $combos } | ConvertTo-Json -Depth 4 | Set-Content $file }
+function Save-State { @{ auto = $auto.Checked; from = $from.SelectedItem; to = $to.SelectedItem; all = $both.Checked; screens = $state; presets = $presets; hotkeys = $hotkeyBox.Checked; theme = $script:themeMode; keys = $combos } | ConvertTo-Json -Depth 4 | Set-Content $file }
 
 function Set-Screen($d) {
     $s = $state[$d]
@@ -281,6 +321,7 @@ function Show-Values {
     $info.Text = $details[$list[$script:selected]]
     foreach ($btn in $screenButtons) {
         $btn.BackColor = if ($btn.Tag -eq $script:selected) { $accent } else { $grey }
+        $btn.ForeColor = if ($btn.Tag -eq $script:selected) { [Drawing.Color]::White } else { $form.ForeColor }
     }
     foreach ($key in $sliders.Keys) { $sliders[$key].Value = $s[$key] }
     Reset-Master
@@ -475,7 +516,7 @@ function Show-HotkeyDialog {
         $box.ReadOnly = $true
         $box.Tag = $i
         $box.BackColor = $grey
-        $box.ForeColor = [Drawing.Color]::White
+        $box.ForeColor = $form.ForeColor
         $box.Text = Format-Key $combos[$i]
         $box.SetBounds(110, (45 + $i * 34), 230, 24)
         $box.Add_KeyDown({
@@ -565,16 +606,29 @@ foreach ($t in @($sliders.Values) + $master) {
     $t.Height = 28
     $t.Margin = New-Object Windows.Forms.Padding(0, 4, 0, 12)
 }
-$panel.Add_Paint({
+$paintTicks = {
     param($source, $e)
     foreach ($t in @($sliders.Values) + $master) {
         $steps = ($t.Maximum - $t.Minimum) / $t.TickFrequency
         for ($i = 0; $i -le $steps; $i++) {
             $x = $t.Left + 13 + [int](($t.Width - 27) * $i / $steps)
-            $e.Graphics.FillRectangle([Drawing.Brushes]::White, $x, $t.Bottom + 2, 1, 4)
+            $e.Graphics.FillRectangle((New-Object Drawing.SolidBrush($form.ForeColor)), $x, $t.Bottom + 2, 1, 4)
         }
     }
-})
+}
+
+# Theme choice (shown on the Settings page)
+$themeRow = New-Object Windows.Forms.FlowLayoutPanel
+$themeRow.AutoSize = $true
+$themeRow.WrapContents = $false
+foreach ($mode in "System", "Light", "Dark") {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $mode
+    $b.Size = New-Object Drawing.Size(104, 32)
+    $b.Add_Click({ $script:themeMode = $this.Text; Apply-Theme; Save-State })
+    $themeRow.Controls.Add($b)
+}
+Add-Row "Theme" $themeRow
 
 # Footer: version, company, website and license
 function Add-Footer($text, $target) {
@@ -637,9 +691,88 @@ function Set-Dark($parent) {
 }
 Set-Dark $form
 
-# Size the window to its content, with equal margins (must run before $form.Handle)
-$size = $panel.PreferredSize
-$form.ClientSize = New-Object Drawing.Size(($size.Width + 48), ($size.Height + 40))
+# Sidebar layout: display buttons on top, one page per menu item
+function New-Grid {
+    $g = New-Object Windows.Forms.TableLayoutPanel
+    $g.ColumnCount = 2
+    $g.AutoSize = $true
+    $g.AutoSizeMode = "GrowAndShrink"    # without this a grid stays at least 100 px tall
+    $g.MinimumSize = New-Object Drawing.Size(420, 0)
+    $form.Controls.Add($g)
+    return $g
+}
+function Move-To($page, $control) {
+    if ($rows[$control]) {
+        $page.Controls.Add($rows[$control])
+        $page.Controls.Add($control)
+    } else {
+        $page.Controls.Add($control)
+        $page.SetColumnSpan($control, 2)
+    }
+}
+
+$header = New-Grid
+Move-To $header $screens
+
+$layout = [ordered]@{
+    "Filter"   = @($sliders.Intensity, $sliders.Red, $sliders.Green, $sliders.Blue, $master, $actions, $both, $mine)
+    "Displays" = @($identify, $info)
+    "Schedule" = @($auto, $times)
+    "Hotkeys"  = @($hotkeyRow)
+    "Settings" = @($themeRow, $boot)
+    "About"    = @($panel.Controls | Where-Object { $_ -is [Windows.Forms.LinkLabel] })
+}
+$pages = @{}
+foreach ($name in $layout.Keys) {
+    $pages[$name] = New-Grid
+    foreach ($control in $layout[$name]) { Move-To $pages[$name] $control }
+}
+foreach ($link in $layout["About"]) { $link.Anchor = "Left" }
+$pages["Filter"].Add_Paint($paintTicks)
+$form.Controls.Remove($panel)
+
+$nav = New-Object Windows.Forms.FlowLayoutPanel
+$nav.FlowDirection = "TopDown"
+$nav.Dock = "Left"
+$nav.Width = 140
+$nav.Padding = New-Object Windows.Forms.Padding(8, 16, 8, 8)
+$nav.BackColor = [Drawing.Color]::FromArgb(22, 22, 22)
+$form.Controls.Add($nav)
+
+function Show-Page($name) {
+    foreach ($key in $pages.Keys) { $pages[$key].Visible = ($key -eq $name) }
+    $script:currentPage = $name
+    foreach ($b in $nav.Controls) {
+        $b.BackColor = if ($b.Text -eq $name) { $accent } else { $nav.BackColor }
+        $b.ForeColor = if ($b.Text -eq $name) { [Drawing.Color]::White } else { $form.ForeColor }
+    }
+}
+foreach ($name in $layout.Keys) {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $name
+    $b.Size = New-Object Drawing.Size(122, 36)
+    $b.FlatStyle = "Flat"
+    $b.FlatAppearance.BorderSize = 0
+    $b.TextAlign = "MiddleLeft"
+    $b.Padding = New-Object Windows.Forms.Padding(14, 0, 0, 0)    # space left of the text
+    Set-Round $b 8
+    $b.Add_Click({ Show-Page $this.Text })
+    $nav.Controls.Add($b)
+}
+
+# Fit the window to the largest page (measured before any page is hidden)
+$header.Location = New-Object Drawing.Point(164, 20)
+$header.Size = $header.PreferredSize
+$top = $header.Bottom + 12
+$width = $header.PreferredSize.Width
+$height = 280    # enough for the menu
+foreach ($page in $pages.Values) {
+    $page.Location = New-Object Drawing.Point(164, $top)
+    $width = [Math]::Max($width, $page.PreferredSize.Width)
+    $height = [Math]::Max($height, $top + $page.PreferredSize.Height + 20)
+}
+$form.ClientSize = New-Object Drawing.Size((164 + $width + 24), $height)
+Show-Page "Filter"
 
 # Dark title bar
 Add-Type -Name Dwm -Namespace Win -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);'
@@ -647,6 +780,52 @@ $yes = 1
 [void][Win.Dwm]::DwmSetWindowAttribute($form.Handle, 20, [ref]$yes, 4)
 
 Show-Values
+
+function Test-Dark {
+    if ($script:themeMode -ne "System") { return $script:themeMode -eq "Dark" }
+    $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    return (Get-ItemProperty $key -ErrorAction SilentlyContinue).AppsUseLightTheme -eq 0
+}
+
+function Set-Colors($parent) {
+    foreach ($c in $parent.Controls) {
+        if ($c -is [Windows.Forms.Button] -or $c -is [Windows.Forms.ComboBox]) {
+            $c.BackColor = $script:grey
+            $c.ForeColor = $form.ForeColor
+        } elseif ($c -is [Windows.Forms.TrackBar]) {
+            $c.BackColor = $form.BackColor
+        } elseif ($c -is [Windows.Forms.LinkLabel]) {
+            $c.LinkColor = $script:link
+            $c.ActiveLinkColor = $form.ForeColor
+        }
+        Set-Colors $c
+    }
+}
+
+function Apply-Theme {
+    $script:isDark = Test-Dark
+    # window, menu, button and link colours as grey levels or RGB
+    if ($script:isDark) { $bg = 30; $side = 22; $btn = 55; $fg = 255; $script:link = [Drawing.Color]::FromArgb(110, 180, 255) }
+    else { $bg = 248; $side = 232; $btn = 218; $fg = 25; $script:link = [Drawing.Color]::FromArgb(0, 85, 160) }
+    $script:grey = [Drawing.Color]::FromArgb($btn, $btn, $btn)
+    $form.BackColor = [Drawing.Color]::FromArgb($bg, $bg, $bg)
+    $form.ForeColor = [Drawing.Color]::FromArgb($fg, $fg, $fg)
+    $nav.BackColor = [Drawing.Color]::FromArgb($side, $side, $side)
+    Set-Colors $form
+
+    # highlight the selected theme, screen and page
+    foreach ($b in @($themeRow.Controls) + $screenButtons) {
+        $on = ($b.Text -eq $script:themeMode) -or ($b.Tag -is [int] -and $b.Tag -eq $script:selected)
+        if ($on) { $b.BackColor = $accent; $b.ForeColor = [Drawing.Color]::White }
+    }
+    Show-Page $script:currentPage
+
+    $title = [int]$script:isDark
+    [void][Win.Dwm]::DwmSetWindowAttribute($form.Handle, 20, [ref]$title, 4)
+    $form.Refresh()
+}
+Apply-Theme
+# Follow Windows when it switches theme
 foreach ($d in $list) { if ($state[$d].On) { Set-Screen $d } }
 
 # Windows applies the launcher's "hidden" setting to the first ShowWindow call,
@@ -662,6 +841,7 @@ using System.Runtime.InteropServices;
 
 public class HotKeys : NativeWindow {
     public event Action<int> Pressed;
+    public event Action ThemeChanged;
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
     public HotKeys() { CreateHandle(new CreateParams()); }
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -669,12 +849,16 @@ public class HotKeys : NativeWindow {
     public void Remove(int id) { UnregisterHotKey(Handle, id); }
     protected override void WndProc(ref Message m) {
         if (m.Msg == 0x312 && Pressed != null) Pressed((int)m.WParam);
+        // WM_SETTINGCHANGE with "ImmersiveColorSet" means the Windows theme changed
+        if (m.Msg == 0x1A && ThemeChanged != null && Marshal.PtrToStringAuto(m.LParam) == "ImmersiveColorSet") ThemeChanged();
         base.WndProc(ref m);
     }
 }
 "@
 
 $keys = New-Object HotKeys
+# Follow Windows when it switches theme (no polling)
+$keys.add_ThemeChanged({ if ((Test-Dark) -ne $script:isDark) { Apply-Theme } })
 $keys.add_Pressed({
     param($id)
     $targets = @($list | Where-Object { $_ -ne $primary })
